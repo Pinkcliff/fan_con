@@ -20,6 +20,9 @@ plt.rcParams['axes.unicode_minus'] = False
 
 class OptimizedGUI:
     def __init__(self):
+        # 设置退出标志
+        self.is_running = True
+
         # DPI感知
         self.setup_dpi_awareness()
 
@@ -29,6 +32,9 @@ class OptimizedGUI:
 
         # 窗口设置
         self.setup_window()
+
+        # 绑定关闭事件
+        self.setup_close_handler()
 
         # 样式设置
         self.setup_modern_style()
@@ -89,6 +95,67 @@ class OptimizedGUI:
 
         self.root.geometry(f"{window_width}x{window_height}+{x}+{y}")
         self.root.minsize(1200, 700)
+
+    def setup_close_handler(self):
+        """设置窗口关闭事件处理"""
+        # 绑定窗口关闭事件
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        # 绑定Alt+F4快捷键
+        self.root.bind('<Alt-F4>', lambda e: self.on_close())
+
+        # 绑定Ctrl+Q快捷键
+        self.root.bind('<Control-q>', lambda e: self.on_close())
+        self.root.bind('<Control-Q>', lambda e: self.on_close())
+
+    def on_close(self):
+        """窗口关闭事件处理"""
+        print("正在关闭程序...")
+
+        try:
+            # 1. 停止所有动画
+            self.animation_state['running'] = False
+
+            # 2. 等待动画线程结束
+            if self.animation_state['thread'] and self.animation_state['thread'].is_alive():
+                print("等待动画线程结束...")
+                self.animation_state['thread'].join(timeout=1.0)  # 最多等待1秒
+
+            # 3. 清空更新队列
+            while not self.update_queue.empty():
+                try:
+                    self.update_queue.get_nowait()
+                except queue.Empty:
+                    break
+
+            # 4. 关闭matplotlib图形
+            try:
+                plt.close('all')  # 关闭所有matplotlib图形
+            except:
+                pass
+
+            # 5. 清理缓存
+            self.render_cache.clear()
+
+            # 6. 设置退出标志
+            self.is_running = False
+
+            print("清理完成，正在退出...")
+
+            # 7. 销毁窗口
+            self.root.quit()
+            self.root.destroy()
+
+        except Exception as e:
+            print(f"关闭时出错: {e}")
+            # 强制退出
+            self.root.quit()
+            self.root.destroy()
+
+        # 8. 确保进程退出
+        import os
+        import sys
+        sys.exit(0)
 
     def setup_modern_style(self):
         """样式设置"""
@@ -740,7 +807,9 @@ class OptimizedGUI:
                 real_start_time = time.time()
 
                 for i in range(total_frames):
-                    if not self.animation_state['running']:
+                    # 检查程序是否正在关闭
+                    if not self.is_running or not self.animation_state['running']:
+                        print("动画线程检测到关闭信号，正在退出...")
                         break
 
                     # 计算目标时间点
@@ -775,27 +844,42 @@ class OptimizedGUI:
                             # 等待到目标时间
                             time.sleep(target_time - current_time)
 
+                print("动画播放完成")
                 self.animation_state['running'] = False
-                self.status_label.config(text="✓ 动画完成")
+                if self.is_running:  # 只有在程序还在运行时才更新状态
+                    self.status_label.config(text="✓ 动画完成")
 
             except Exception as e:
-                self.status_label.config(text=f"✗ 动画错误: {str(e)}")
+                print(f"动画错误: {e}")
                 self.animation_state['running'] = False
+                if self.is_running:
+                    self.status_label.config(text=f"✗ 动画错误: {str(e)}")
 
-        # 在后台线程中运行动画
-        animation_thread = threading.Thread(target=optimized_animation, daemon=True)
-        animation_thread.start()
+        # 在后台线程中运行动画（非daemon，确保能正确关闭）
+        self.animation_state['thread'] = threading.Thread(target=optimized_animation)
+        self.animation_state['thread'].start()
 
     def stop_animation(self):
         """停止动画"""
         self.animation_state['running'] = False
-        self.status_label.config(text="⏹ 已停止")
+        if self.is_running:
+            self.status_label.config(text="⏹ 已停止")
         self.time_var.set(0)
         self.update_plot_async()
 
     def run(self):
         """运行"""
-        self.root.mainloop()
+        try:
+            print("程序启动完成")
+            self.root.mainloop()
+        except KeyboardInterrupt:
+            print("\n检测到中断信号，正在关闭...")
+            self.on_close()
+        except Exception as e:
+            print(f"运行时错误: {e}")
+            self.on_close()
+        finally:
+            print("程序已退出")
 
 if __name__ == "__main__":
     app = OptimizedGUI()
